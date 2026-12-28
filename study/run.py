@@ -146,7 +146,7 @@ def train(name,seed,graph,epochs):
     model.load_state_dict(best_state)
     rec=dict(model=source,rev=rev,seed=seed,graph=graph,classes=classes,history=history,
              selected=selected,parameters=sum(p.numel() for p in model.parameters()))
-    for split in (['dev','test','challenge'] if ru else ['dev','test']):
+    for split in (['dev','test','challenge','routing'] if ru else ['dev','test']):
         corpus=dev if split=='dev' else Corpus(split,tok,ru)
         logits,local=infer(model,corpus,classes)
         assert np.isfinite(logits).all()
