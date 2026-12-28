@@ -41,6 +41,21 @@ def review(path):
     return out
 
 
+def agreement(a,b):
+    """Cohen's kappa only on the common binary decision-present label set."""
+    if not a or set(a)!=set(b):
+        raise ValueError('Нужны два полных набора с одинаковыми ID')
+    n=len(a)
+    matches=sum((a[k][0]=='-')==(b[k][0]=='-') for k in a)
+    na,nb=(sum(v[0]=='-' for v in group.values()) for group in (a,b))
+    # Integer arithmetic makes the undefined, all-constant case explicit.
+    expected=na*nb+(n-na)*(n-nb)
+    kappa=(matches*n-expected)/(n*n-expected) if expected<n*n else None
+    return dict(n=n,values=sum(a[k][0]==b[k][0] for k in a),
+                evidence=sum(a[k]==b[k] for k in a),presence=matches,kappa=kappa,
+                conflicts=[k for k in sorted(a) if a[k]!=b[k]])
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('reviews',type=Path,nargs='*')
@@ -49,8 +64,11 @@ if __name__=='__main__':
         export(Path('docs/review.csv'))
     elif len(args.reviews)==2:
         a,b=map(review,args.reviews)
-        print('Совпали ответы',sum(a[k][0]==b[k][0] for k in a),'из',len(a))
-        print('Совпали ответы с основаниями',sum(a[k]==b[k] for k in a),'из',len(a))
-        print('Обсудить',', '.join(k for k in a if a[k]!=b[k]) or 'расхождений нет')
+        r=agreement(a,b)
+        for key,label in [('presence','Наличие решения'),('values','Ответ'),('evidence','Ответ и основание')]:
+            print(label,'—',r[key],'из',r['n'],f"({r[key]/r['n']:.1%})")
+        print('Каппа Коэна для наличия решения —',
+              'не определена' if r['kappa'] is None else round(r['kappa'],3))
+        print('Обсудить',', '.join(r['conflicts']) or 'расхождений нет')
     else:
         p.error('Нужно ровно два заполненных файла.')
