@@ -56,3 +56,35 @@ class Topology(unittest.TestCase):
             self.assertFalse(games & seen)
             seen.update(games)
             self.assertEqual(sorted(e.index for d in docs.values() for e in d),list(range(SIZES[split])))
+
+
+class Routing(unittest.TestCase):
+    def test_intervention(self):
+        from common import rows
+        from study.routing import routing
+        data=rows('routing')
+        self.assertEqual(list(routing()),data)
+        self.assertEqual(len(data),320)
+        self.assertEqual(len({d['id'] for d in data}),320)
+        for a,b in zip(data[::2],data[1::2]):
+            self.assertEqual(a['pair'],b['pair'])
+            self.assertEqual(a['focus'],b['focus'])
+            self.assertEqual(a['people'],b['people'])
+            self.assertEqual(a['topics'],b['topics'])
+            self.assertEqual(a['turns'][:6],b['turns'][:6])
+            for i,(l,r) in enumerate(zip(a['turns'],b['turns'])):
+                self.assertEqual(l['text'],r['text'])
+                self.assertEqual(l['speaker'],r['speaker'])
+                if i>=6:
+                    self.assertEqual({l['reply'],r['reply']},{5,6})
+                    for d,msg in ((a,l),(b,r)):
+                        self.assertNotEqual(d['turns'][msg['reply']-1]['speaker'],msg['speaker'])
+            self.assertEqual(sum(a['gold'][k]!=b['gold'][k] for k in a['gold']),2)
+            self.assertNotEqual(a['gold'][a['focus']]['value'],b['gold'][a['focus']]['value'])
+            for d in (a,b):
+                self.assertEqual(len([v for v in d['gold'].values() if len(v['support'])==2]),1)
+                for v in d['gold'].values():
+                    base,*votes=v['support']
+                    self.assertIn(v['value'],d['turns'][base-1]['text'])
+                    if votes:
+                        self.assertEqual(d['turns'][votes[0]-1]['reply'],base)

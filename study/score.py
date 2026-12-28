@@ -129,7 +129,7 @@ def stac():
 
 def score_ru():
     result={}
-    for split in ['dev','test','challenge']:
+    for split in ['dev','test','challenge','routing']:
         x=rows(split)
         docs,_=russian(split)
         labels,models,meta=collect(['ru'],split)
@@ -141,6 +141,11 @@ def score_ru():
             acts=[[labels[p[e.index].argmax()] for e in group] for group in docs.values()]
             states=bridge(x,method='encoder',actions=acts)
             pred[k]=scores(x,states)
+        if split=='routing':
+            flat=[dict(d,turns=[dict(t,reply=0) for t in d['turns']]) for d in x]
+            pred['rules']=scores(x,bridge(x,method='rule'))
+            pred['rules_flat']=scores(x,bridge(flat,method='rule'))
+            save(OUT/'routing_control.json',{k:pred[k] for k in ('rules','rules_flat')})
         result[split]={name:summary(s) for name,s in pred.items()}
         if split=='dev':
             for key,run in meta.items():
