@@ -1,11 +1,12 @@
 """Recheck STAC against the original DISRPT rows with no model downloads."""
+from collections import Counter, defaultdict
 import csv
 import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
-from .corpus import fetch, file, SCORER
+from .corpus import fetch, file, load, neighbourhood, SCORER
 
 
 def main():
@@ -18,6 +19,28 @@ def main():
     assert len(records)==len(rows)==1128
     for i,(r,p) in enumerate(zip(rows,records,strict=True)):
         assert (i,r['doc'],r['label'])==(p['i'],p['doc'],p['gold'])
+    docs,labels=load('test')
+    assert labels==[r['gold'] for r in records]
+    degree=Counter()
+    game=defaultdict(Counter)
+    changes=Counter()
+    for doc,edges in docs.items():
+        neighbors=defaultdict(set)
+        for _,i,j in neighbourhood(edges):
+            neighbors[i].add(j)
+        for i,e in enumerate(edges):
+            degree[min(len(neighbors[i]),4)]+=1
+            r=records[e.index]
+            local=r['gold']==r['local']
+            graph=r['gold']==r['predicted']
+            stats=game[doc.rsplit('_',1)[0]]
+            stats.update(dict(n=1,local=int(local),graph=int(graph)))
+            if graph!=local:
+                changes['repaired' if graph else 'introduced']+=1
+    print('Neighbours per link (last bin includes four or more)',dict(sorted(degree.items())))
+    print('Graph update',dict(changes))
+    for name,c in sorted(game.items()):
+        print(name,dict(c),'net',c['graph']-c['local'])
     scorer=Path('cache/disrpt_eval_2024.py')
     assert hashlib.sha256(scorer.read_bytes()).hexdigest()==SCORER
     target=Path('cache/audit.rels')
