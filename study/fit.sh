@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
-# Run in a clean checkout. Each run refuses to overwrite an earlier export.
+# A normal run always refits. Pass --resume only after an interrupted new run.
 set -euo pipefail
+case "${1:-}" in
+  "") if [[ -d results/v2 ]]; then
+        saved=$(mktemp -d ./cache-run.XXXXXXXX)
+        mv results/v2 "$saved/v2"
+        echo "Previous study exports saved under $saved/v2"
+      fi ;;
+  --resume) echo "Continuing from the existing study exports" ;;
+  *) echo "Usage: bash study/fit.sh [--resume]" >&2; exit 2 ;;
+esac
 export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 TOKENIZERS_PARALLELISM=false HF_HUB_DISABLE_TELEMETRY=1
 export HF_HUB_DOWNLOAD_TIMEOUT=120
 python -m pip install -q --no-cache-dir -r study/requirements.txt
