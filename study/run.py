@@ -21,8 +21,8 @@ SEEDS=[17,31,53]
 
 
 class Corpus:
-    def __init__(self,split,tok,ru):
-        docs,labels=russian(split) if ru else load(split,labels=(split!='test'))
+    def __init__(self,split,tok,ru,reader=load):
+        docs,labels=russian(split) if ru else reader(split,labels=(split!='test'))
         self.docs=list(docs.values())
         self.keys=list(docs)
         self.labels=labels
@@ -93,21 +93,25 @@ def ru_score(corpus,split,pred,classes):
     return sum(r['joint'] for r in scores(x,state))
 
 
-def train(name,seed,graph,epochs):
+def train(name,seed,graph,epochs,*, reader=load, destination=OUT, tag=None,
+          variant='full', spec=None, checkpoint=False):
     start=time.monotonic()
     ru=name=='ru'
-    tag=f'{name}_{"graph" if graph else "pair"}_{seed}'
-    path=OUT/(tag+'.json')
+    tag=tag or f'{name}_{"graph" if graph else "pair"}_{seed}'
+    path=destination/(tag+'.json')
     if path.exists():
         raise FileExistsError(path)
     set_seed(seed)
-    source,rev,rate=MODELS[name]
+    source,rev,rate=spec or MODELS[name]
     print(tag,source,rev,torch.cuda.get_device_name(),flush=True)
     tok=AutoTokenizer.from_pretrained(source,revision=rev,trust_remote_code=False)
-    trainset,dev=[Corpus(s,tok,ru) for s in ('train','dev')]
+    trainset,dev=[Corpus(s,tok,ru,reader) for s in ('train','dev')]
     classes=sorted(set(trainset.labels))
     y=torch.tensor([classes.index(s) for s in trainset.labels],device='cuda')
     model=TraceNet(source,rev,trainset.meta.shape[1],len(classes),graph).cuda()
+    model.variant=variant
+    if checkpoint:
+        model.encoder.gradient_checkpointing_enable(gradient_checkpointing_kwargs={'use_reentrant':False})
     plans=[trainset.plan(seed+i,128 if ru else 48) for i in range(epochs)]
     total=sum(map(len,plans))
     head=[p for k,p in model.named_parameters() if not k.startswith('encoder.')]
@@ -126,7 +130,7 @@ def train(name,seed,graph,epochs):
             with torch.autocast('cuda',dtype=torch.bfloat16):
                 logits,local=model(t,m,a)
                 loss=cross_entropy(logits,y[idx])
-                if graph:
+                if graph and variant!='no_aux':
                     loss=loss+.25*cross_entropy(local,y[idx])
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(),1.)
@@ -147,12 +151,17 @@ def train(name,seed,graph,epochs):
     rec=dict(model=source,rev=rev,seed=seed,graph=graph,classes=classes,history=history,
              selected=selected,parameters=sum(p.numel() for p in model.parameters()))
     for split in (['dev','test','challenge','routing'] if ru else ['dev','test']):
-        corpus=dev if split=='dev' else Corpus(split,tok,ru)
+        corpus=dev if split=='dev' else Corpus(split,tok,ru,reader)
         logits,local=infer(model,corpus,classes)
         assert np.isfinite(logits).all()
         rec[split]=dict(logits=logits.tolist(),local=local.tolist() if graph else None)
     path.parent.mkdir(parents=True,exist_ok=True)
-    path.write_text(json.dumps(rec,separators=(',',':'),allow_nan=False)+'\n')
+    if destination!=OUT:
+        rec.update(variant=variant,checkpoint=checkpoint,device=torch.cuda.get_device_name(),
+                   peak_bytes=torch.cuda.max_memory_allocated(),seconds=round(time.monotonic()-start,2))
+    temp=path.with_suffix('.partial')
+    temp.write_text(json.dumps(rec,separators=(',',':'),allow_nan=False)+'\n')
+    temp.replace(path)
     print(tag,'saved',selected,'in',round(time.monotonic()-start,1),flush=True)
 
 
