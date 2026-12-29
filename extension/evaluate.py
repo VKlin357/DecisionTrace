@@ -157,13 +157,45 @@ def answers(items, records, reverse=False, frozen=False):
     return np.array(output, dtype=object)
 
 
+def routing(control):
+    items = rows('routing')
+    flat = [dict(x, turns=[dict(t, reply=0) for t in x['turns']]) for x in items]
+    groups = [[i, i+1] for i in range(0, len(items), 2)]
+    gold = np.array([x['gold'][x['focus']]['value'] for x in items], dtype=object)
+    for i, j in groups:
+        assert items[i]['pair'] == items[j]['pair'] and gold[i] != gold[j]
+        assert prompt(flat[i]) == prompt(flat[j]) and prompt(items[i])[1] == prompt(items[j])[1]
+    result = {}
+    linked = {}
+    for model in ('frozen', 'lora'):
+        pred = answers(items, control['routing'][model])
+        blind = answers(flat, control['flat'][model])
+        assert all(blind[i] == blind[j] for i, j in groups)
+        ok, stripped = pred == gold, blind == gold
+        linked[model] = ok
+        result[model] = dict(correct=int(ok.sum()), both=sum(bool(ok[g].all()) for g in groups),
+                             flat_correct=int(stripped.sum()), changes=sum(pred[i] != pred[j] for i, j in groups),
+                             with_links=contrast(ok, stripped, groups))
+    result['adaptation'] = contrast(linked['lora'], linked['frozen'], groups)
+    return result
+
+
 def qwen():
+    control = load(OUT/'routing.json')
+    replay = load(OUT/'replay.json')
+    assert all((r['model'], r['revision']) == (QWEN, QREV) for r in (control, replay))
+    assert replay['adapter_sha256'] == sha256((OUT/'adapter/adapter_model.safetensors').read_bytes()).hexdigest()
+    for key, n in [('dev', 240), ('test', 480), ('test_reverse', 480), ('challenge', 32), ('challenge_reverse', 32)]:
+        check = replay['results'][key]
+        assert check['n'] == n and check['changes'] == 0
+
     run = load(OUT/'qwen_lora.json')
     assert (run['model'], run['revision'], run['seed']) == (QWEN, QREV, 17)
     dev = rows('dev')
     dev_y = [x['gold'][x['focus']]['value'] for x in dev]
     assert int((answers(dev, run['dev']) == dev_y).sum()) == best(run, 2)
     result = {k: run[k] for k in ('history', 'trainable', 'seconds', 'peak_bytes', 'selected', 'device')}
+    result['routing'] = routing(control)
     for split in ('test', 'challenge'):
         items = rows(split)
         gold = np.array([x['gold'][x['focus']]['value'] for x in items], dtype=object)
@@ -180,6 +212,7 @@ def qwen():
             index = {x['id']: x for x in raw}
             pred['frozen'+suffix] = answers(items, [index[x['id']] for x in items], rev, True)
             pred['lora'+suffix] = answers(items, run[split+suffix], rev)
+            pred['matched'+suffix] = answers(items, control[split+suffix]['frozen'], rev)
         tests = {k: v == gold for k, v in pred.items()}
         for key, hit in tests.items():
             detail = dict(correct=int(hit.sum()), n=len(gold), accuracy_ci=interval(hit, groups))
@@ -192,7 +225,12 @@ def qwen():
             metrics_by_model[key] = detail
         result[split] = metrics_by_model
         result[split+'_changes'] = {k: int((pred[k] != pred[k+'_reverse']).sum())
-                                     for k in ('frozen', 'lora')}
+                                     for k in ('frozen', 'matched', 'lora')}
+        result[split+'_device_changes'] = int((pred['matched'] != pred['frozen']).sum())
+        result[split+'_matched_gain'] = contrast(tests['lora'], tests['matched'], groups)
+        rule = load(f'results/{split}_predictions.json')['rule']
+        assert [x['id'] for x in items] == [x['id'] for x in rule]
+        result[split+'_vs_rule'] = contrast(tests['lora'], np.array([bool(t['focus']) for t in rule]), groups)
         result[split+'_gain'] = contrast(tests['lora'], tests['frozen'], groups)
         result[split+'_reverse_gain'] = contrast(tests['lora_reverse'], tests['frozen_reverse'], groups)
     return result
