@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 
 from common import rows
-from extension.data import ROOT, SETS, edge, path_for, positions, read
+from extension.data import SETS, edge, path_for, positions, read
 from extension.plan import OUT, jobs, tag
 from extension.routing import questions
 from study.corpus import neighbourhood
@@ -147,3 +147,36 @@ class Exports(unittest.TestCase):
                     verify(k, decision(tables,labels)[0])
             self.assertAlmostEqual(load('official_'+name)['labels_accuracy'],
                                    report['test']['graph']['correct']/len(gold), places=12)
+
+    def test_followup_paper_tables(self):
+        data = load('summary')
+        def table(name):
+            import re
+            return [re.sub(r'\\textbf\{([^}]*)\}', r'\1', r).rstrip('\\').split(' & ') for r in Path('report/'+name+'.tex').read_text().splitlines()
+                    if ' & ' in r and r.endswith('\\\\')]
+        def digits(item, key):
+            t = item['test'][key]
+            return [f"{item['dev'][key]['accuracy']:.2f}", f"{t['correct']:,}",
+                    f"{t['accuracy']:.2f}", f"{t['macro_f1']:.2f}"]
+        cross = [r for r in table('generalization') if len(r)==7 and r[0]!='Corpus']
+        order = ('17_pair','31_pair','17_full','31_full','pair','graph')
+        wanted = [digits(data[c],c+'_roberta_'+k if '_' in k else k)
+                  for c in ('msdc','scidtb') for k in order]
+        self.assertEqual([r[-4:] for r in cross], wanted)
+        repeat = table('replication')
+        keys = ['stac_roberta_17_pair']+[f'stac_{m}_{seed}_full'
+                for m in ['roberta','deberta'] for seed in [17,31,53]]+[
+                'local','graph','stac_roberta_large_17_full','stac_deberta_large_17_full','large']
+        self.assertEqual([r[-4:] for r in repeat if len(r)==7 and r[0]!='Approach'],
+                         [digits(data['stac'], k) for k in keys])
+        from extension.plan import ABLATIONS
+        variants = [r for r in repeat if len(r)==6 and r[0]!='Component removed']
+        for r, mode in zip(variants, ('full',*ABLATIONS), strict=True):
+            k='stac_roberta_17_'+mode
+            self.assertEqual(r[2:5], digits(data['stac'],k)[1:])
+            self.assertEqual(int(r[1]),data['stac']['runs'][k]['selected'])
+        qwen = [r for r in table('adaptation') if len(r)==6 and r[0]!='System and order']
+        for r, k in zip(qwen, ('matched','matched_reverse','lora','lora_reverse'), strict=True):
+            q=data['qwen']['test'][k]
+            self.assertEqual(list(map(int,r[1:])),
+                             [q['correct'], q['both'], q['owner'][0], q['due'][0],data['qwen']['challenge'][k]['correct']])
